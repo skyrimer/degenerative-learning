@@ -1,0 +1,11 @@
+{
+  "name": "degenerative-learning",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "dev": "node scripts/dev.mjs",
+    "refresh": "node scripts/refresh-data.mjs",
+    "test": "node --test tests/*.test.mjs"
+  }
+}
