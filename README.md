@@ -53,7 +53,7 @@ Signed-in history and resume positions are stored in Supabase, with owner-only d
 
 Existing guest history merges into the account when you sign in. Older guest records cannot replace newer account progress. Signing out restores guest history. Account caches and pending offline updates remain in that browser for the next sign-in.
 
-Playback saves locally every five seconds. Pending changes sync automatically. Opening a video, returning to the app, or selecting **Sync now** checks cloud history.
+Playback saves locally every five seconds. Pending changes sync automatically. Opening a video or returning to the app checks cloud history.
 
 The latest activity timestamp wins for each field. A newer rewind replaces an older, further playback position. Keep device clocks set automatically.
 

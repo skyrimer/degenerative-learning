@@ -282,7 +282,7 @@ function syncError(error){$('#sync-message').textContent='Sync is unavailable. Y
 function updateAccountControls(){
   $('#account-identity').textContent=accountUser?`Signed in as ${accountUser.user_metadata?.user_name??accountUser.email??'your GitHub account'}`:'';
   $('#sign-in').hidden=!!accountUser;$('#sign-in').disabled=!accountClient;
-  $('#sign-out').hidden=!accountUser;$('#sync-now').hidden=!accountUser;
+  $('#sign-out').hidden=!accountUser;
 }
 accountClient=createAccountClient(async user=>{
   if(user?.id!==accountUser?.id){
@@ -301,7 +301,6 @@ if(accountClient){
 }else $('#sync-message').textContent='Sign-in is not available yet. Your history stays on this device.';
 updateAccountControls();
 $('#account-button').addEventListener('click',()=>{$('#account-dialog').showModal();historySync?.flush();});
-$('#sync-now').addEventListener('click',()=>historySync?.flush());
 $('#sign-in').addEventListener('click',async()=>{
   $('#sign-in').disabled=true;
   try{await accountClient.signIn();}catch(error){$('#sign-in').disabled=false;$('#sync-message').textContent='GitHub sign-in failed. Please try again.';console.error('GitHub sign-in:',error.message);}
