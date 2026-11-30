@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
+import { transformSync } from 'esbuild';
 import { refreshData } from '../scripts/refresh-data.mjs';
 
 const first='aaaaaaaaaaa',second='bbbbbbbbbbb';
@@ -44,4 +45,21 @@ test('built site resolves its assets, data, and Android manifest below the GitHu
   const durations=JSON.parse(await readFile('dist/data/durations.json','utf8'));
   assert.ok(uploads.channelsChecked>0);
   assert.ok(Object.keys(durations.durations).length>0);
+});
+
+test('the build rejects incomplete configuration and privileged keys before publishing',()=>{
+  const base={...process.env,SUPABASE_URL:'https://project.supabase.co',SUPABASE_PUBLISHABLE_KEY:''};
+  const incomplete=spawnSync(process.execPath,['scripts/build.mjs'],{env:base,encoding:'utf8'});
+  assert.notEqual(incomplete.status,0);assert.match(incomplete.stderr,/Set both SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY/);
+  const privileged=spawnSync(process.execPath,['scripts/build.mjs'],{env:{...base,SUPABASE_PUBLISHABLE_KEY:'sb_secret_test_value'},encoding:'utf8'});
+  assert.notEqual(privileged.status,0);assert.match(privileged.stderr,/Never use a secret or service-role key/);
+});
+test('production bundling includes the configured public client without browser package imports',async()=>{
+  const result=spawnSync(process.execPath,['scripts/build.mjs'],{env:{...process.env,SUPABASE_URL:'https://project.supabase.co',SUPABASE_PUBLISHABLE_KEY:'sb_publishable_test_value'},encoding:'utf8'});
+  assert.equal(result.status,0,result.stderr);
+  const script=transformSync(await readFile('dist/app.js','utf8'),{minifyWhitespace:true,legalComments:'none'}).code;
+  assert.ok(script.includes('https://project.supabase.co'));
+  assert.ok(script.includes('sb_publishable_test_value'));
+  assert.doesNotMatch(script,/^\s*import\s+[^\n]*from\s+['"]@supabase\/supabase-js['"]/m);
+  assert.ok(!script.includes('__HISTORY_SYNC_CONFIG__'));
 });

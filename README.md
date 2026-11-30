@@ -6,9 +6,10 @@ Features include topic filters, custom interests, video durations, watch later, 
 
 ## Run locally
 
-Use Node.js 22 or later. No npm packages or API keys are required.
+Use Node.js 22 or later.
 
 ```sh
+npm ci
 npm test
 npm run dev
 ```
@@ -19,7 +20,7 @@ Open http://localhost:4173/degenerative-learning/.
 
 The site contains static files. GitHub Actions builds and deploys it after pushes to `main`.
 
-The same workflow checks trusted YouTube channel feeds every six hours. You can also run **Deploy GitHub Pages** manually from **Actions**.
+The same workflow checks trusted YouTube channel feeds on pushes and every six hours. You can also run **Deploy GitHub Pages** manually from **Actions**.
 
 GitHub schedules can be delayed. GitHub can disable schedules after 60 days without repository activity. Check **Actions** if the displayed channel-check time stops changing.
 
@@ -44,9 +45,44 @@ Video playback requires internet access. The application does not download YouTu
 
 ## Personal data
 
-Interests, watch later, hidden videos, and playback history stay in browser local storage. They are not uploaded to GitHub.
+Interests, watch later, and hidden videos stay in browser local storage. They are not uploaded to GitHub.
+
+Watch history also stays local until you choose **History sync → Sign in with GitHub**. Use the same GitHub account on each device.
+
+Signed-in history and resume positions are stored in Supabase, with owner-only database policies. Discovered-video details accompany history so another device can display the video.
+
+Existing guest history merges into the account when you sign in. Older guest records cannot replace newer account progress. Signing out restores guest history. Account caches and pending offline updates remain in that browser for the next sign-in.
+
+Playback saves locally every five seconds. Pending changes sync automatically. Opening a video, returning to the app, or selecting **Sync now** checks cloud history.
+
+The latest activity timestamp wins for each field. A newer rewind replaces an older, further playback position. Keep device clocks set automatically.
 
 A different website origin has separate local storage. History from the previous hosted site does not transfer automatically.
+
+## Configure history sync
+
+The frontend remains on GitHub Pages. Supabase supplies GitHub sign-in and private database storage.
+
+1. Create a Supabase Free project.
+2. Apply both SQL migrations in `supabase/migrations/`, in filename order.
+3. Create a GitHub OAuth app. Set its homepage to the published app URL and its redirect URI to `https://YOUR_PROJECT.supabase.co/auth/v1/callback`.
+4. Enable the GitHub provider in Supabase. Enter the OAuth client ID and secret there.
+5. Set the Supabase Site URL and allowed redirect URL to the published app URL, including its trailing slash.
+6. Add repository variables `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` under **Settings → Secrets and variables → Actions → Variables**.
+7. Push to `main` or run the deployment workflow.
+
+Use a modern `sb_publishable_...` key. The build rejects secret and service-role keys. OAuth client secrets belong only in Supabase.
+
+For local development, put the two public configuration values in an ignored `.env.local` file. Add the local app URL to Supabase's allowed redirects.
+
+```text
+SUPABASE_URL=https://YOUR_PROJECT.supabase.co
+SUPABASE_PUBLISHABLE_KEY=sb_publishable_...
+```
+
+Without these values, videos and local history work, but sign-in is disabled.
+
+`supabase/tests/watch_history.sql` checks the deployed merge function and access policies. Run it with an administrative SQL connection. Its temporary users and data are rolled back.
 
 ## Sources
 

@@ -1,8 +1,10 @@
 import { topics, channels, videos, paths } from './catalog.js';
 import { createCustomInterest, parseCustomInterests, videoInterestIds } from './interests.js';
 import { formatDuration, parseDurationInfo } from './duration.js';
-import { parseWatchHistory, openHistoryEntry, recordPlayback, resumePositionSeconds, historyActivityMilliseconds } from './history.js';
+import { parseWatchHistory, openHistoryEntry, recordPlayback, resumePositionSeconds, historyActivityMilliseconds, setWatched } from './history.js';
 import { createPlayerSession } from './youtube-player.js';
+import { createHistorySync } from './history-sync.js';
+import { createAccountClient } from './sync-client.js';
 
 /** @typedef {{id:string,title:string,creator:string,topics:string[],level:string,goals:string[],why:string,kind:'selected'|'discovery',url:string,published?:string,channelId?:string,discussionId?:string}} Video */
 /** @typedef {import('./interests.js').CustomInterest} CustomInterest */
@@ -11,7 +13,7 @@ import { createPlayerSession } from './youtube-player.js';
 const topicIds=topics.map(topic=>topic.id);
 const $=selector=>document.querySelector(selector);
 const esc=value=>String(value).replace(/[&<>"']/g,character=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[character]);
-const iconPaths={home:'M3 10l9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z',search:'M21 21l-5-5M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0',compass:'M16 8l-3 5-5 3 3-5z M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0',layers:'M12 3L2 8l10 5 10-5z M2 12l10 5 10-5 M2 17l10 5 10-5',bookmark:'M5 3h14v19l-7-5-7 5z',clock:'M12 7v5l4 2 M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0',sliders:'M4 4v5 M4 15v5 M12 4v10 M12 19v1 M20 4v1 M20 11v9 M1 10h6 M9 15h6 M17 6h6',chevron:'M6 9l6 6 6-6',close:'M6 6l12 12 M6 18L18 6',refresh:'M20 8a9 9 0 1 0 0 8 M20 3v6h-6',check:'M4 12l5 5L20 6',hide:'M3 3l18 18 M10 5c6-1 11 7 11 7a24 24 0 0 1-4 4 M6 6a24 24 0 0 0-5 6s5 7 11 7c1 0 3 0 4-1 M10 10a3 3 0 0 0 4 4'};
+const iconPaths={account:'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M4 22v-2a8 8 0 0 1 16 0v2',home:'M3 10l9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z',search:'M21 21l-5-5M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0',compass:'M16 8l-3 5-5 3 3-5z M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0',layers:'M12 3L2 8l10 5 10-5z M2 12l10 5 10-5 M2 17l10 5 10-5',bookmark:'M5 3h14v19l-7-5-7 5z',clock:'M12 7v5l4 2 M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0',sliders:'M4 4v5 M4 15v5 M12 4v10 M12 19v1 M20 4v1 M20 11v9 M1 10h6 M9 15h6 M17 6h6',chevron:'M6 9l6 6 6-6',close:'M6 6l12 12 M6 18L18 6',refresh:'M20 8a9 9 0 1 0 0 8 M20 3v6h-6',check:'M4 12l5 5L20 6',hide:'M3 3l18 18 M10 5c6-1 11 7 11 7a24 24 0 0 1-4 4 M6 6a24 24 0 0 0-5 6s5 7 11 7c1 0 3 0 4-1 M10 10a3 3 0 0 0 4 4'};
 const icon=name=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${iconPaths[name]}"/></svg>`;
 function icons(root=document){root.querySelectorAll('[data-icon]').forEach(element=>element.innerHTML=icon(element.dataset.icon));}
 /** @typedef {import('./duration.js').DurationInfo|{state:'loading'}} DurationState */
@@ -88,13 +90,23 @@ const availableInterests=()=>[...state.customInterests.map(interest=>({...intere
 const matchingTopics=video=>videoInterestIds(video,state.customInterests);
 const expandedClassifications=new Set();
 let view='home',topic='all',pathId=null,query='',sort='recommended',uploads=[],uploadResult=null,uploadLoading=false,currentVideo=null;
-let activeSession=null;
+let activeSession=null,watchRequest=0;
+let historySync=null,accountClient=null,accountUser=null;
 const selectedById=new Map(videos.map(video=>[video.id,video]));
 const allVideos=()=>[...videos,...state.discovered.filter(video=>!selectedById.has(video.id))];
 const findVideo=id=>allVideos().find(video=>video.id===id)||uploads.find(video=>video.id===id);
 let toastTimer;
 function toast(message){$('#toast').textContent=message;$('#toast').classList.add('visible');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').classList.remove('visible'),3200);}
-function persist(){try{localStorage.setItem('focus-tube-v1',JSON.stringify(state));return true;}catch{storageAvailable=false;toast('Browser storage is unavailable. Changes last for this session.');return false;}}
+function persistLocal(){
+  try{
+    const localState=historySync?{...state,history:historySync.guestHistory(),discovered:historySync.guestVideos().filter(validVideo)}:state;
+    localStorage.setItem('focus-tube-v1',JSON.stringify(localState));return true;
+  }catch{storageAvailable=false;toast('Browser storage is unavailable. Changes last for this session.');return false;}
+}
+function persist(){
+  try{historySync?.record(state.history,allVideos());return persistLocal();}
+  catch{storageAvailable=false;toast('Progress could not be saved on this device. Keep the app open and try again.');return false;}
+}
 function remember(video){if(video.kind==='discovery'&&!state.discovered.some(item=>item.id===video.id))state.discovered.push(video);}
 function toggleSave(id){const video=findVideo(id);if(!video)return;remember(video);const saved=state.saved.includes(id);state.saved=saved?state.saved.filter(item=>item!==id):[...state.saved,id];persist();render();updateWatchSave();toast(saved?'Removed from watch later':storageAvailable?'Added to watch later':'Added for this session');}
 function hideVideo(id){state.hidden.push(id);persist();render();toast('Video hidden. Restore hidden videos in your interests.');}
@@ -176,8 +188,11 @@ async function loadUploads(){
   }finally{uploadLoading=false;render();}
 }
 function updateWatchSave(){if(!currentVideo)return;const saved=state.saved.includes(currentVideo.id);$('#watch-save').innerHTML=icon(saved?'check':'bookmark')+(saved?'Saved':'Watch later');$('#watch-save').setAttribute('aria-pressed',saved);$('#mark-watched').textContent=state.history[currentVideo.id]?.watched?'Mark as unwatched':'Mark as watched';}
-function watch(id){
-  const video=findVideo(id);if(!video)return;activeSession?.dispose();activeSession=null;currentVideo=video;remember(video);
+async function watch(id){
+  const video=findVideo(id);if(!video)return;
+  const request=++watchRequest;activeSession?.dispose();activeSession=null;
+  await historySync?.flush();if(request!==watchRequest)return;
+  currentVideo=video;remember(video);
   state.history[id]=openHistoryEntry(state.history[id],new Date().toISOString());persist();
   const startSeconds=resumePositionSeconds(state.history[id]);
   const iframe=document.createElement('iframe');iframe.title=video.title;iframe.src=`https://www.youtube-nocookie.com/embed/${id}?autoplay=1&rel=0&playsinline=1&enablejsapi=1&origin=${encodeURIComponent(location.origin)}&start=${Math.floor(startSeconds)}`;iframe.allow='accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share';iframe.allowFullscreen=true;iframe.referrerPolicy='strict-origin-when-cross-origin';$('#player').replaceChildren(iframe);
@@ -239,9 +254,11 @@ document.addEventListener('click',event=>{
   if(removeInterest){preferencesDraft.customInterests=preferencesDraft.customInterests.filter(interest=>interest.id!==removeInterest.dataset.removeInterest);preferencesDraft.interests=preferencesDraft.interests.filter(id=>id!==removeInterest.dataset.removeInterest);renderInterestOptions();}
   if(event.target.closest('#restore-hidden')){state.hidden=[];persist();renderInterestOptions();render();toast('Hidden videos restored');}
 });
-$('#watch-dialog').addEventListener('close',()=>{activeSession?.dispose();activeSession=null;$('#player').replaceChildren();currentVideo=null;render();});
-document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')activeSession?.checkpoint();});
-window.addEventListener('pagehide',()=>activeSession?.checkpoint('stopped'));
+$('#watch-dialog').addEventListener('close',()=>{watchRequest++;activeSession?.dispose();activeSession=null;$('#player').replaceChildren();currentVideo=null;render();});
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')activeSession?.checkpoint();historySync?.flush();});
+window.addEventListener('online',()=>historySync?.flush());
+window.addEventListener('focus',()=>historySync?.flush());
+window.addEventListener('pagehide',()=>{activeSession?.checkpoint('stopped');historySync?.flush();});
 document.querySelectorAll('dialog').forEach(dialog=>dialog.addEventListener('click',event=>{if(event.target===dialog){const rect=dialog.getBoundingClientRect();if(event.clientX<rect.left||event.clientX>rect.right||event.clientY<rect.top||event.clientY>rect.bottom)dialog.close();}}));
 $('#search-form').addEventListener('submit',event=>event.preventDefault());
 $('#search').addEventListener('input',event=>{query=event.target.value;render();});
@@ -251,7 +268,7 @@ $('#sort').addEventListener('change',event=>{sort=event.target.value;render();})
 $('#path-select').addEventListener('change',event=>{pathId=event.target.value;render();});
 $('#refresh').addEventListener('click',loadUploads);
 $('#watch-save').addEventListener('click',()=>toggleSave(currentVideo.id));
-$('#mark-watched').addEventListener('click',()=>{state.history[currentVideo.id].watched=!state.history[currentVideo.id].watched;persist();updateWatchSave();render();});
+$('#mark-watched').addEventListener('click',()=>{state.history[currentVideo.id]=setWatched(state.history[currentVideo.id],!state.history[currentVideo.id].watched,new Date().toISOString());persist();updateWatchSave();render();});
 $('#preferences-button').addEventListener('click',openPreferences);
 $('#save-preferences').addEventListener('click',()=>{
   const selected=preferencesDraft.interests;
@@ -261,4 +278,36 @@ $('#save-preferences').addEventListener('click',()=>{
 function openSelection(){ $('#source-list').innerHTML=channels.map(channel=>`<a class="source-link" href="https://www.youtube.com/channel/${channel.id}" target="_blank" rel="noopener">${esc(channel.name)}</a>`).join('');$('#selection-dialog').showModal();}
 $('#selection-button').addEventListener('click',openSelection);
 $('#reset-filters').addEventListener('click',()=>{query='';topic='all';$('#search').value='';render();});
+function syncError(error){$('#sync-message').textContent='Sync is unavailable. Your local history is preserved.';console.error('History sync:',error.message);}
+function updateAccountControls(){
+  $('#account-identity').textContent=accountUser?`Signed in as ${accountUser.user_metadata?.user_name??accountUser.email??'your GitHub account'}`:'';
+  $('#sign-in').hidden=!!accountUser;$('#sign-in').disabled=!accountClient;
+  $('#sign-out').hidden=!accountUser;$('#sync-now').hidden=!accountUser;
+}
+accountClient=createAccountClient(async user=>{
+  if(user?.id!==accountUser?.id){
+    watchRequest++;activeSession?.dispose();activeSession=null;
+    if($('#watch-dialog').open)$('#watch-dialog').close();
+    accountUser=user;updateAccountControls();
+  }
+  await historySync?.activate(user?.id??null);
+},syncError);
+if(accountClient){
+  historySync=createHistorySync({storage:{getItem:key=>localStorage.getItem(key),setItem:(key,value)=>localStorage.setItem(key,value)},initialHistory:state.history,initialVideos:allVideos(),remote:accountClient.remote,
+    onChange:snapshot=>{state.history=snapshot.history;state.discovered=[...new Map(snapshot.videos.filter(validVideo).map(video=>[video.id,video])).values()];persistLocal();render();updateWatchSave();},
+    onStatus:status=>{$('#sync-message').textContent=status.message;$('#account-button').title=status.message;}
+  });
+  setInterval(()=>historySync.flush(),30000);
+}else $('#sync-message').textContent='Sign-in is not available yet. Your history stays on this device.';
+updateAccountControls();
+$('#account-button').addEventListener('click',()=>{$('#account-dialog').showModal();historySync?.flush();});
+$('#sync-now').addEventListener('click',()=>historySync?.flush());
+$('#sign-in').addEventListener('click',async()=>{
+  $('#sign-in').disabled=true;
+  try{await accountClient.signIn();}catch(error){$('#sign-in').disabled=false;$('#sync-message').textContent='GitHub sign-in failed. Please try again.';console.error('GitHub sign-in:',error.message);}
+});
+$('#sign-out').addEventListener('click',async()=>{
+  activeSession?.checkpoint('stopped');await historySync?.flush();
+  try{await accountClient.signOut();}catch(error){syncError(error);}
+});
 icons();render();if(!storageAvailable)toast('Browser storage is unavailable. Changes last for this session.');

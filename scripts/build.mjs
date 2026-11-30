@@ -1,7 +1,13 @@
 import { cp, mkdir, rename, rm, writeFile } from 'node:fs/promises';
+import { build } from 'esbuild';
+const url=process.env.SUPABASE_URL;
+const publishableKey=process.env.SUPABASE_PUBLISHABLE_KEY;
+if(Boolean(url)!==Boolean(publishableKey))throw new Error('Set both SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY to enable history sync.');
+if(url&&(new URL(url).protocol!=='https:'||!publishableKey.startsWith('sb_publishable_')))throw new Error('History sync requires an HTTPS project URL and a publishable key. Never use a secret or service-role key.');
 const temporaryDirectory=`dist-build-${process.pid}`;
 await mkdir(temporaryDirectory,{recursive:true});
 await cp('public',temporaryDirectory,{recursive:true});
+await build({entryPoints:['public/app.js'],outfile:`${temporaryDirectory}/app.js`,bundle:true,minify:true,legalComments:'eof',format:'esm',platform:'browser',target:'es2022',define:{__HISTORY_SYNC_CONFIG__:JSON.stringify(url?{url,publishableKey}:null)}});
 await writeFile(`${temporaryDirectory}/.nojekyll`,'');
 await rm('dist',{recursive:true,force:true});
 await rename(temporaryDirectory,'dist');

@@ -171,3 +171,5 @@ dialog::backdrop{background:#06020cce}
 .history-date,.watch-info .playback-status{font-size:14px;line-height:1.5;color:var(--muted)}
 .history-date{margin:2px 0 6px}
 .resume-badge{color:#f3dfff;background:#381659ed}
+#account-identity{overflow-wrap:anywhere}
+#account-identity:empty{display:none}
