@@ -131,6 +131,7 @@ function filteredVideos(){
   if(view==='paths'){
     const path=paths.find(item=>item.id===pathId);source=path?path.ids.map(findVideo).filter(Boolean):[];
   }
+  if(view!=='history'&&!query.trim())source=source.filter(video=>!state.history[video.id]?.watched);
   source=source.filter(video=>{const ids=matchingTopics(video);return (view==='history'||(!state.hidden.includes(video.id)&&ids.some(id=>state.interests.includes(id))))&&(topic==='all'||ids.includes(topic));});
   if(query){const terms=query.toLowerCase().split(/\s+/).filter(Boolean);source=source.filter(video=>terms.every(term=>`${video.title} ${video.creator} ${video.why} ${matchingTopics(video).map(topicName).join(' ')}`.toLowerCase().includes(term)));}
   if(sort==='title')source.sort((a,b)=>a.title.localeCompare(b.title));
@@ -209,7 +210,7 @@ async function watch(id){
   }});
   $('#discussion-link').hidden=!video.discussionId;
   if(video.discussionId)$('#discussion-link').href=`https://news.ycombinator.com/item?id=${encodeURIComponent(video.discussionId)}`;
-  $('#related-videos').innerHTML=videos.filter(item=>item.id!==id&&matchingTopics(item).some(topic=>matchingTopics(video).includes(topic)&&state.interests.includes(topic))&&!state.hidden.includes(item.id)).slice(0,3).map(item=>`<button class="related-button" data-watch="${item.id}"><span class="related-thumbnail"><img src="https://i.ytimg.com/vi/${item.id}/hqdefault.jpg" alt="">${durationBadge(item.id)}</span><span class="related-title">${esc(item.title)}</span></button>`).join('');
+  $('#related-videos').innerHTML=videos.filter(item=>item.id!==id&&matchingTopics(item).some(topic=>matchingTopics(video).includes(topic)&&state.interests.includes(topic))&&!state.hidden.includes(item.id)&&!state.history[item.id]?.watched).slice(0,3).map(item=>`<button class="related-button" data-watch="${item.id}"><span class="related-thumbnail"><img src="https://i.ytimg.com/vi/${item.id}/hqdefault.jpg" alt="">${durationBadge(item.id)}</span><span class="related-title">${esc(item.title)}</span></button>`).join('');
   updateWatchSave();render();if(!$('#watch-dialog').open)$('#watch-dialog').showModal();
 }
 function renderInterestOptions(){
